@@ -465,6 +465,55 @@ def maybe_import_transformers():
     )
 
 
+def predownload_models(
+    *,
+    mt_model_name: Optional[str],
+    bert_model_name: Optional[str],
+    nli_model_name: Optional[str],
+    local_llm_model: Optional[str],
+    cache_dir: Optional[str] = None,
+) -> None:
+    (
+        _torch,
+        AutoTokenizer,
+        AutoModelForSeq2SeqLM,
+        AutoModelForSequenceClassification,
+        AutoModelForCausalLM,
+        _BitsAndBytesConfig,
+    ) = maybe_import_transformers()
+    from transformers import AutoModel
+
+    jobs: List[Tuple[str, str]] = []
+    if mt_model_name:
+        jobs.append(("mt", mt_model_name))
+    if bert_model_name:
+        jobs.append(("bert", bert_model_name))
+    if nli_model_name:
+        jobs.append(("nli", nli_model_name))
+    if local_llm_model:
+        jobs.append(("local_llm", local_llm_model))
+
+    if not jobs:
+        print("No models selected for pre-download.")
+        return
+
+    for kind, model_name in jobs:
+        print(f"[download] {kind}: {model_name}")
+        if kind == "mt":
+            AutoTokenizer.from_pretrained(model_name, cache_dir=cache_dir)
+            AutoModelForSeq2SeqLM.from_pretrained(model_name, cache_dir=cache_dir)
+        elif kind == "bert":
+            AutoTokenizer.from_pretrained(model_name, cache_dir=cache_dir)
+            AutoModel.from_pretrained(model_name, cache_dir=cache_dir)
+        elif kind == "nli":
+            AutoTokenizer.from_pretrained(model_name, cache_dir=cache_dir)
+            AutoModelForSequenceClassification.from_pretrained(model_name, cache_dir=cache_dir)
+        elif kind == "local_llm":
+            AutoTokenizer.from_pretrained(model_name, cache_dir=cache_dir)
+            AutoModelForCausalLM.from_pretrained(model_name, cache_dir=cache_dir)
+    print("Model pre-download completed.")
+
+
 def translate_en_to_ru(
     texts: List[str],
     *,
@@ -1304,13 +1353,23 @@ def parse_args() -> argparse.Namespace:
     p = argparse.ArgumentParser(
         description="Evaluate Russian technical summaries stored in the provided DOCX format."
     )
-    p.add_argument("--input", required=True, help="Path to the .docx file")
+    p.add_argument("--input", required=False, help="Path to the .docx file")
     p.add_argument("--output-csv", default="evaluation_results.csv")
     p.add_argument("--summary-csv", default="evaluation_summary.csv")
     p.add_argument("--wins-csv", default="evaluation_winrates.csv")
     p.add_argument("--parsed-csv", default="parsed_records.csv")
     p.add_argument("--device", default=None, help="cuda or cpu; auto-detected if omitted")
     p.add_argument("--no-progress", action="store_true", help="Disable tqdm progress bars")
+    p.add_argument(
+        "--download-models-only",
+        action="store_true",
+        help="Download selected model weights/tokenizers to cache and exit",
+    )
+    p.add_argument(
+        "--cache-dir",
+        default=None,
+        help="Optional custom Hugging Face cache directory",
+    )
 
     p.add_argument("--do-rouge-l", action="store_true")
     p.add_argument("--do-bertscore", action="store_true")
@@ -1371,6 +1430,19 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> None:
     args = parse_args()
+    if args.download_models_only:
+        predownload_models(
+            mt_model_name=args.mt_model,
+            bert_model_name=args.bert_model if (args.do_bertscore or args.do_bertscore_idf) else None,
+            nli_model_name=args.nli_model if args.do_nli else None,
+            local_llm_model=args.local_llm_model,
+            cache_dir=args.cache_dir,
+        )
+        return
+
+    if not args.input:
+        raise SystemExit("--input is required unless --download-models-only is set.")
+
     records = extract_records_from_docx(args.input)
     if not records:
         raise SystemExit("No candidate summaries were found in the DOCX file.")
